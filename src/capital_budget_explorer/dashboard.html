@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Capital Budget Explorer</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f1f5f8;color:#203241;font:15px system-ui,sans-serif}
+header{background:#153e46;color:white;padding:28px max(24px,5vw)}
+header h1{margin:8px 0;font-size:clamp(25px,4vw,38px)}
+.eyebrow{font-size:12px;letter-spacing:2px}
+main{max-width:1400px;margin:auto;padding:24px}
+.panel,.kpi{background:white;border:1px solid #dce5e9;border-radius:12px;padding:20px}
+.controls,.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px;margin-bottom:20px}
+label{display:block;font-size:12px;font-weight:700;margin-bottom:7px}
+select,button{width:100%;padding:10px;font:inherit;border:1px solid #bacbd1;border-radius:7px;background:white;color:inherit}
+button{background:#176e65;color:white;cursor:pointer;font-weight:700}
+.kpi strong{display:block;font-size:clamp(21px,3vw,30px);margin-top:8px}
+.muted,small{color:#5c6c77}
+.table-wrap{overflow:auto}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{padding:11px;text-align:left;border-bottom:1px solid #e4ebee}
+th{font-size:12px;background:#f1f5f8;white-space:nowrap}
+.num{text-align:right;white-space:nowrap}
+.track{background:#e8eff0;height:11px;min-width:100px;border-radius:5px}
+.bar{background:#268579;height:100%;border-radius:5px}
+.missing{color:#7b5d24}
+.note{font-size:13px;line-height:1.6;padding:16px 0}
+footer{font-size:12px;color:#536773;padding:20px 0}
+</style>
+</head>
+<body>
+<header>
+<div class="eyebrow">PUBLIC FINANCE INTELLIGENCE · 2024</div>
+<h1>Capital Budget Explorer</h1>
+<div>Explorador de despesas públicas das capitais brasileiras</div>
+</header>
+<main>
+<section class="controls panel">
+<div>
+<label for="region">Região</label>
+<select id="region"></select>
+</div>
+<div>
+<label for="function">Função orçamentária</label>
+<select id="function"></select>
+</div>
+<div>
+<label for="denominator">População de referência</label>
+<select id="denominator">
+<option value="ibge">IBGE — 2024</option>
+<option value="dca">População DCA</option>
+</select>
+</div>
+<div>
+<label for="metric">Ordenar e visualizar por</label>
+<select id="metric">
+<option value="per_capita">Despesa por habitante</option>
+<option value="amount">Despesa total</option>
+<option value="share">Participação na despesa</option>
+</select>
+</div>
+</section>
+
+<section class="kpis" id="summary" aria-live="polite"></section>
+
+<section class="panel">
+<h2>Comparação entre capitais</h2>
+<p class="muted">Despesas liquidadas, exceto intraorçamentárias.</p>
+<button id="export">Exportar seleção em CSV</button>
+<div class="table-wrap">
+<table>
+<thead>
+<tr>
+<th>Capital</th>
+<th>Região</th>
+<th class="num">Despesa (R$)</th>
+<th class="num">Por habitante</th>
+<th class="num">Participação</th>
+<th>Comparação</th>
+</tr>
+</thead>
+<tbody id="results"></tbody>
+</table>
+</div>
+<p class="note">
+Ausência de registro não equivale a despesa zero.
+Os indicadores agregados consideram somente as capitais
+com observações para a função selecionada.
+A comparação não constitui avaliação de eficiência ou
+qualidade dos serviços públicos.
+</p>
+</section>
+
+<section class="panel" style="margin-top:20px">
+<h2>Metodologia e ressalvas</h2>
+<p>Fontes: SICONFI, DCA Anexo I-E, exercício de 2024;
+IBGE SIDRA 6579, referência de 1º de julho de 2024.</p>
+<p>Universo: 26 capitais estaduais. Brasília excluída por
+sua natureza administrativa distinta.</p>
+<p>Valores monetários agregados calculados com aritmética
+decimal no Python. O navegador utiliza os resultados
+pré-calculados e números para apresentação e ordenação.</p>
+<p>Belém e Aracaju apresentam ressalvas em estágios
+complementares da execução orçamentária. Natal e Campo
+Grande não apresentam registros na função saneamento.</p>
+<p>As despesas liquidadas das 26 capitais passaram pelos
+critérios computacionais de reconciliação do Projeto 002.</p>
+</section>
+
+<footer id="provenance"></footer>
+</main>
+
+<script type="application/json" id="dashboard-data">__DASHBOARD_DATA__</script>
+<script>
+"use strict";
+
+const data = JSON.parse(
+    document.getElementById("dashboard-data").textContent
+);
+
+const $ = id => document.getElementById(id);
+
+const brl = new Intl.NumberFormat("pt-BR", {
+    style: "currency", currency: "BRL"
+});
+
+const integer = new Intl.NumberFormat("pt-BR");
+
+function element(tag, text, className) {
+    const node = document.createElement(tag);
+    if (text !== undefined) node.textContent = text;
+    if (className) node.className = className;
+    return node;
+}
+
+function option(select, value, label) {
+    const node = element("option", label);
+    node.value = value;
+    select.append(node);
+}
+
+option($("region"), "all", "Todas as regiões");
+
+for (const region of data.regions) {
+    option($("region"), region, region);
+}
+
+for (const item of data.functions) {
+    option($("function"), item.code, item.label);
+}
+
+function money(value) {
+    return value === null ? "Não reportado" : brl.format(Number(value));
+}
+
+function currentView() {
+    return data.views[$("region").value + "|" + $("function").value];
+}
+
+function currentMetric() {
+    return $("metric").value === "per_capita"
+        ? $("denominator").value + "_per_capita"
+        : $("metric").value;
+}
+
+function kpi(label, value) {
+    const node = element("div", undefined, "kpi");
+    node.append(element("small", label));
+    node.append(element("strong", value));
+    return node;
+}
+
+function sortedRows() {
+    const metric = currentMetric();
+
+    return [...currentView().rows].sort((a, b) => {
+        if (a[metric] === null) return b[metric] === null ? 0 : 1;
+        if (b[metric] === null) return -1;
+        return Number(b[metric]) - Number(a[metric]);
+    });
+}
+
+function render() {
+    const view = currentView();
+    const denominator = $("denominator").value;
+    const metric = currentMetric();
+    const summary = view.summary;
+
+    $("summary").replaceChildren(
+        kpi("Capitais com dados", summary.observed + "/" + summary.selected),
+        kpi("Despesa observada", money(summary.amount)),
+        kpi("População coberta",
+            integer.format(summary[denominator + "_population"])),
+        kpi("Despesa ponderada por habitante",
+            money(summary[denominator + "_per_capita"]))
+    );
+
+    const rows = sortedRows();
+
+    const max = Math.max(1, ...rows.map(
+        row => Number(row[metric] ?? 0)
+    ));
+
+    $("results").replaceChildren();
+
+    for (const row of rows) {
+        const tr = element("tr");
+
+        tr.append(
+            element("td", row.capital),
+            element("td", row.region),
+            element("td", money(row.amount), "num"),
+            element("td", money(row[denominator + "_per_capita"]), "num"),
+            element("td",
+                row.share === null ? "—" :
+                    Number(row.share).toLocaleString("pt-BR", {
+                        maximumFractionDigits: 2
+                    }) + "%",
+                "num")
+        );
+
+        const chart = element("td");
+
+        if (row[metric] === null) {
+            chart.append(element("span", "Sem registro", "missing"));
+        } else {
+            const track = element("div", undefined, "track");
+            const bar = element("div", undefined, "bar");
+            bar.style.width = (Number(row[metric]) / max * 100) + "%";
+            track.append(bar);
+            chart.append(track);
+        }
+
+        tr.append(chart);
+        $("results").append(tr);
+    }
+}
+
+function csvCell(value) {
+    return '"' + String(value ?? "").replaceAll('"', '""') + '"';
+}
+
+$("export").addEventListener("click", () => {
+    const rows = sortedRows();
+
+    const fields = [
+        "code", "capital", "region", "year", "function",
+        "ibge_population", "dca_population", "amount",
+        "ibge_per_capita", "dca_per_capita", "share", "status"
+    ];
+
+    const content = [
+        fields.map(csvCell).join(","),
+        ...rows.map(row => fields.map(
+            field => csvCell(row[field])
+        ).join(","))
+    ].join("\r\n");
+
+    const blob = new Blob(
+        ["\ufeff", content], {type: "text/csv;charset=utf-8"}
+    );
+
+    const url = URL.createObjectURL(blob);
+    const link = element("a");
+
+    link.href = url;
+    link.download = "capital-budget-explorer-2024.csv";
+
+    document.body.append(link);
+    link.click();
+    link.remove();
+
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+
+for (const id of ["region", "function", "denominator", "metric"]) {
+    $(id).addEventListener("change", render);
+}
+
+$("provenance").textContent =
+    "Capital Budget Explorer v" + data.version +
+    " | Scientific Project 002 | Source commit: " + data.source_commit;
+
+render();
+</script>
+</body>
+</html>
